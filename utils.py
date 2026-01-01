@@ -43,16 +43,68 @@ class ResultsManager:
                 writer.writerow(['Toplam Olcum', results.get('n_total', 0)])
                 writer.writerow([])
                 
+                writer.writerow(['POZITIF YON (+) OLCUM SAYILARI', 'DEGER'])
+                writer.writerow(['Gecerli Olcum (n_valid_positive)', results.get('n_valid_positive', 0)])
+                writer.writerow(['Aliasing Supheli (n_alias_positive)', results.get('n_alias_positive', 0)])
+                writer.writerow([])
+                
+                writer.writerow(['NEGATIF YON (-) OLCUM SAYILARI', 'DEGER'])
+                writer.writerow(['Gecerli Olcum (n_valid_negative)', results.get('n_valid_negative', 0)])
+                writer.writerow(['Aliasing Supheli (n_alias_negative)', results.get('n_alias_negative', 0)])
+                writer.writerow([])
+                
                 analysis_info = results.get('analysis_info', {})
                 writer.writerow(['ANALIZ BILGILERI', 'DEGER'])
                 writer.writerow(['Arka Plan Modu', analysis_info.get('background_mode', 'bilinmiyor')])
                 writer.writerow(['OD Donusumu', analysis_info.get('od_used', False)])
                 writer.writerow([])
                 
+                positive_stats = results.get('positive_stats', {})
+                writer.writerow(['POZITIF YON (+) ISTATISTIKLER', 'DEGER'])
+                writer.writerow(['Ortalama (um/s)', f"{positive_stats.get('mean', 0):.2f}"])
+                writer.writerow(['Medyan (um/s)', f"{positive_stats.get('median', 0):.2f}"])
+                writer.writerow(['Standart Sapma (um/s)', f"{positive_stats.get('std', 0):.2f}"])
+                writer.writerow(['Minimum (um/s)', f"{positive_stats.get('min', 0):.2f}"])
+                writer.writerow(['Maksimum (um/s)', f"{positive_stats.get('max', 0):.2f}"])
+                writer.writerow(['P25 (um/s)', f"{positive_stats.get('p25', 0):.2f}"])
+                writer.writerow(['P50 (um/s)', f"{positive_stats.get('p50', 0):.2f}"])
+                writer.writerow(['P75 (um/s)', f"{positive_stats.get('p75', 0):.2f}"])
+                writer.writerow(['P90 (um/s)', f"{positive_stats.get('p90', 0):.2f}"])
+                writer.writerow(['P95 (um/s)', f"{positive_stats.get('p95', 0):.2f}"])
+                writer.writerow([])
+                
+                negative_stats = results.get('negative_stats', {})
+                writer.writerow(['NEGATIF YON (-) ISTATISTIKLER', 'DEGER'])
+                writer.writerow(['Ortalama (um/s)', f"{negative_stats.get('mean', 0):.2f}"])
+                writer.writerow(['Medyan (um/s)', f"{negative_stats.get('median', 0):.2f}"])
+                writer.writerow(['Standart Sapma (um/s)', f"{negative_stats.get('std', 0):.2f}"])
+                writer.writerow(['Minimum (um/s)', f"{negative_stats.get('min', 0):.2f}"])
+                writer.writerow(['Maksimum (um/s)', f"{negative_stats.get('max', 0):.2f}"])
+                writer.writerow(['P25 (um/s)', f"{negative_stats.get('p25', 0):.2f}"])
+                writer.writerow(['P50 (um/s)', f"{negative_stats.get('p50', 0):.2f}"])
+                writer.writerow(['P75 (um/s)', f"{negative_stats.get('p75', 0):.2f}"])
+                writer.writerow(['P90 (um/s)', f"{negative_stats.get('p90', 0):.2f}"])
+                writer.writerow(['P95 (um/s)', f"{negative_stats.get('p95', 0):.2f}"])
+                writer.writerow([])
+                
                 speeds = results.get('all_speeds', [])
                 if speeds:
                     writer.writerow(['TUM HIZ DEGERLERI (um/s)'])
                     for i, speed in enumerate(speeds, 1):
+                        writer.writerow([f'Olcum {i}', f'{speed:.2f}'])
+                
+                positive_speeds = results.get('all_positive_speeds', [])
+                if positive_speeds:
+                    writer.writerow([])
+                    writer.writerow(['POZITIF YON (+) HIZ DEGERLERI (um/s)'])
+                    for i, speed in enumerate(positive_speeds, 1):
+                        writer.writerow([f'Olcum {i}', f'{speed:.2f}'])
+                
+                negative_speeds = results.get('all_negative_speeds', [])
+                if negative_speeds:
+                    writer.writerow([])
+                    writer.writerow(['NEGATIF YON (-) HIZ DEGERLERI (um/s)'])
+                    for i, speed in enumerate(negative_speeds, 1):
                         writer.writerow([f'Olcum {i}', f'{speed:.2f}'])
             
             return output_path
@@ -72,6 +124,101 @@ class ResultsManager:
         lines.append(f"Gecerli: {results.get('n_valid', 0)} | Aliasing: {results.get('n_alias', 0)}")
         
         return " | ".join(lines)
+    
+    def save_vectors_to_csv(self, results, output_path=None, video_name=""):
+        if output_path is None:
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            output_path = f"vektor_yonleri_{timestamp}.csv"
+        
+        vector_data = results.get('vector_data', [])
+        
+        if not vector_data:
+            return None
+        
+        try:
+            with open(output_path, 'w', newline='', encoding='utf-8') as f:
+                writer = csv.writer(f)
+                
+                writer.writerow(['# Vektor Yon Bilgileri'])
+                writer.writerow(['# Tarih:', datetime.now().strftime("%Y-%m-%d %H:%M:%S")])
+                writer.writerow(['# Video:', video_name])
+                writer.writerow(['# Toplam Vektor Sayisi:', len(vector_data)])
+                
+                analysis_info = results.get('analysis_info', {})
+                dominant_dir = analysis_info.get('dominant_direction', 0)
+                positive_count = analysis_info.get('positive_count', 0)
+                negative_count = analysis_info.get('negative_count', 0)
+                
+                writer.writerow(['# Dominant Yon:', '+' if dominant_dir > 0 else '-'])
+                writer.writerow(['# Pozitif Yon Sayisi:', positive_count])
+                writer.writerow(['# Negatif Yon Sayisi:', negative_count])
+                writer.writerow([])
+                
+                writer.writerow(['Vektor_No', 'X1_px', 'Y1_px', 'X2_px', 'Y2_px', 
+                                'Hiz_um_s', 'Yon', 'Eğim_STD', 'Açı_Derece', 'Uzunluk_px',
+                                'Delta_Time_frame', 'Delta_Space_px'])
+                
+                for i, vec in enumerate(vector_data, 1):
+                    writer.writerow([
+                        i,
+                        vec.get('x1', 0),
+                        vec.get('y1', 0),
+                        vec.get('x2', 0),
+                        vec.get('y2', 0),
+                        f"{vec.get('speed', 0):.2f}",
+                        '+' if vec.get('direction', 0) > 0 else '-',
+                        f"{vec.get('slope', 0):.4f}",
+                        f"{vec.get('angle_degrees', 0):.2f}",
+                        f"{vec.get('length_pixels', 0):.2f}",
+                        vec.get('delta_time_frames', 0),
+                        vec.get('delta_space_pixels', 0)
+                    ])
+            
+            return output_path
+        except Exception as e:
+            print(f"Vektor CSV kaydetme hatasi: {e}")
+            return None
+    
+    def load_vectors_from_csv(self, csv_path):
+        """CSV dosyasından vektör bilgilerini yükle"""
+        vectors = []
+        try:
+            with open(csv_path, 'r', encoding='utf-8') as f:
+                reader = csv.reader(f)
+                header_found = False
+                
+                for row in reader:
+                    if not row or row[0].startswith('#'):
+                        continue
+                    
+                    if not header_found and 'Vektor_No' in row[0]:
+                        header_found = True
+                        continue
+                    
+                    if header_found and len(row) >= 11:
+                        try:
+                            vector = {
+                                'no': int(row[0]),
+                                'x1': int(row[1]),
+                                'y1': int(row[2]),
+                                'x2': int(row[3]),
+                                'y2': int(row[4]),
+                                'speed': float(row[5]),
+                                'direction': row[6],
+                                'slope': float(row[7]),
+                                'angle_degrees': float(row[8]) if len(row) > 11 else 0.0,
+                                'length': float(row[9]) if len(row) > 11 else float(row[8]),
+                                'delta_time': int(row[10]) if len(row) > 11 else int(row[9]),
+                                'delta_space': int(row[11]) if len(row) > 11 else int(row[10])
+                            }
+                            vectors.append(vector)
+                        except (ValueError, IndexError):
+                            continue
+            
+            return vectors
+        except Exception as e:
+            print(f"CSV okuma hatasi: {e}")
+            return None
 
 
 class HistogramGenerator:

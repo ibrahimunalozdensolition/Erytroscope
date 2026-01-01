@@ -172,6 +172,163 @@ class ImageViewerDialog(QDialog):
         self.setLayout(layout)
 
 
+class PolarVectorViewerDialog(QDialog):
+    def __init__(self, title, image, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setMinimumSize(900, 900)
+        
+        self.original_image = image.copy()
+        self.zoom_factor = 1.0
+        self.pan_x = 0
+        self.pan_y = 0
+        
+        layout = QVBoxLayout()
+        
+        controls_layout = QHBoxLayout()
+        
+        zoom_out_btn = QPushButton("−")
+        zoom_out_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #757575;
+                color: white;
+                border: none;
+                padding: 8px 16px;
+                border-radius: 4px;
+                font-size: 18px;
+                font-weight: bold;
+                min-width: 40px;
+            }
+            QPushButton:hover {
+                background-color: #616161;
+            }
+        """)
+        zoom_out_btn.clicked.connect(self.zoom_out)
+        controls_layout.addWidget(zoom_out_btn)
+        
+        self.zoom_label = QLabel("100%")
+        self.zoom_label.setStyleSheet("font-size: 14px; font-weight: 600; padding: 0 10px;")
+        self.zoom_label.setAlignment(Qt.AlignCenter)
+        self.zoom_label.setMinimumWidth(80)
+        controls_layout.addWidget(self.zoom_label)
+        
+        zoom_in_btn = QPushButton("+")
+        zoom_in_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #757575;
+                color: white;
+                border: none;
+                padding: 8px 16px;
+                border-radius: 4px;
+                font-size: 18px;
+                font-weight: bold;
+                min-width: 40px;
+            }
+            QPushButton:hover {
+                background-color: #616161;
+            }
+        """)
+        zoom_in_btn.clicked.connect(self.zoom_in)
+        controls_layout.addWidget(zoom_in_btn)
+        
+        reset_btn = QPushButton("Reset")
+        reset_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #2196F3;
+                color: white;
+                border: none;
+                padding: 8px 16px;
+                border-radius: 4px;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: #1976D2;
+            }
+        """)
+        reset_btn.clicked.connect(self.reset_zoom)
+        controls_layout.addWidget(reset_btn)
+        
+        controls_layout.addStretch()
+        
+        close_btn = QPushButton("Kapat")
+        close_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #f44336;
+                color: white;
+                border: none;
+                padding: 8px 16px;
+                border-radius: 4px;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: #d32f2f;
+            }
+        """)
+        close_btn.clicked.connect(self.close)
+        controls_layout.addWidget(close_btn)
+        
+        layout.addLayout(controls_layout)
+        
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setAlignment(Qt.AlignCenter)
+        
+        self.image_label = QLabel()
+        self.image_label.setAlignment(Qt.AlignCenter)
+        self.image_label.setMinimumSize(800, 800)
+        self.image_label.setScaledContents(False)
+        
+        scroll_area.setWidget(self.image_label)
+        layout.addWidget(scroll_area)
+        
+        self.setLayout(layout)
+        
+        self.update_image()
+    
+    def update_image(self):
+        h, w = self.original_image.shape[:2]
+        new_w = int(w * self.zoom_factor)
+        new_h = int(h * self.zoom_factor)
+        
+        resized = cv2.resize(self.original_image, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+        
+        if len(resized.shape) == 2:
+            q_img = QImage(resized.data, new_w, new_h, new_w, QImage.Format_Grayscale8)
+        else:
+            bytes_per_line = resized.shape[2] * new_w
+            rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+            q_img = QImage(rgb.data, new_w, new_h, bytes_per_line, QImage.Format_RGB888)
+        
+        pixmap = QPixmap.fromImage(q_img)
+        self.image_label.setPixmap(pixmap)
+        self.image_label.setMinimumSize(new_w, new_h)
+        
+        self.zoom_label.setText(f"{int(self.zoom_factor * 100)}%")
+    
+    def zoom_in(self):
+        self.zoom_factor = min(self.zoom_factor * 1.2, 5.0)
+        self.update_image()
+    
+    def zoom_out(self):
+        self.zoom_factor = max(self.zoom_factor / 1.2, 0.2)
+        self.update_image()
+    
+    def reset_zoom(self):
+        self.zoom_factor = 1.0
+        self.pan_x = 0
+        self.pan_y = 0
+        self.update_image()
+    
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        if delta > 0:
+            self.zoom_in()
+        else:
+            self.zoom_out()
+
+
 class AboutDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -625,6 +782,44 @@ class EritrosidAnalyzer(QMainWindow):
         self.max_speed_card = InfoCard("Maximum Speed", "-", "um/s")
         results_layout.addWidget(self.max_speed_card)
         
+        positive_title = QLabel("Pozitif Yön (+) - Yukarı")
+        positive_title.setStyleSheet("font-size: 16px; font-weight: 600; color: #4CAF50; margin-top: 15px; margin-bottom: 8px;")
+        results_layout.addWidget(positive_title)
+        
+        self.avg_speed_positive_card = InfoCard("Average Speed (+)", "-", "um/s")
+        results_layout.addWidget(self.avg_speed_positive_card)
+        
+        self.median_speed_positive_card = InfoCard("Median Speed (+)", "-", "um/s")
+        results_layout.addWidget(self.median_speed_positive_card)
+        
+        self.std_speed_positive_card = InfoCard("Standard Deviation (+)", "-", "um/s")
+        results_layout.addWidget(self.std_speed_positive_card)
+        
+        self.min_speed_positive_card = InfoCard("Minimum Speed (+)", "-", "um/s")
+        results_layout.addWidget(self.min_speed_positive_card)
+        
+        self.max_speed_positive_card = InfoCard("Maximum Speed (+)", "-", "um/s")
+        results_layout.addWidget(self.max_speed_positive_card)
+        
+        negative_title = QLabel("Negatif Yön (-) - Aşağı")
+        negative_title.setStyleSheet("font-size: 16px; font-weight: 600; color: #F44336; margin-top: 15px; margin-bottom: 8px;")
+        results_layout.addWidget(negative_title)
+        
+        self.avg_speed_negative_card = InfoCard("Average Speed (-)", "-", "um/s")
+        results_layout.addWidget(self.avg_speed_negative_card)
+        
+        self.median_speed_negative_card = InfoCard("Median Speed (-)", "-", "um/s")
+        results_layout.addWidget(self.median_speed_negative_card)
+        
+        self.std_speed_negative_card = InfoCard("Standard Deviation (-)", "-", "um/s")
+        results_layout.addWidget(self.std_speed_negative_card)
+        
+        self.min_speed_negative_card = InfoCard("Minimum Speed (-)", "-", "um/s")
+        results_layout.addWidget(self.min_speed_negative_card)
+        
+        self.max_speed_negative_card = InfoCard("Maximum Speed (-)", "-", "um/s")
+        results_layout.addWidget(self.max_speed_negative_card)
+        
         count_frame = QFrame()
         count_frame.setStyleSheet("""
             QFrame {
@@ -740,6 +935,52 @@ class EritrosidAnalyzer(QMainWindow):
         self.save_csv_btn.setEnabled(False)
         output_layout.addWidget(self.save_csv_btn)
         
+        self.save_and_visualize_vectors_btn = QPushButton("Kaydet ve Aç")
+        self.save_and_visualize_vectors_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #F3E5F5;
+                color: #7B1FA2;
+                border: none;
+                padding: 8px 12px;
+                border-radius: 6px;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: #E1BEE7;
+            }
+            QPushButton:disabled {
+                background-color: #F5F5F5;
+                color: #BDBDBD;
+            }
+        """)
+        self.save_and_visualize_vectors_btn.clicked.connect(self.save_and_visualize_vectors)
+        self.save_and_visualize_vectors_btn.setEnabled(True)
+        output_layout.addWidget(self.save_and_visualize_vectors_btn)
+        
+        self.calculate_vessel_angle_btn = QPushButton("Damar Derecesi")
+        self.calculate_vessel_angle_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #E0F2F1;
+                color: #00695C;
+                border: none;
+                padding: 8px 12px;
+                border-radius: 6px;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: #B2DFDB;
+            }
+            QPushButton:disabled {
+                background-color: #F5F5F5;
+                color: #BDBDBD;
+            }
+        """)
+        self.calculate_vessel_angle_btn.clicked.connect(self.calculate_vessel_angle)
+        self.calculate_vessel_angle_btn.setEnabled(False)
+        output_layout.addWidget(self.calculate_vessel_angle_btn)
+        
         right_layout.addWidget(output_frame)
 
         right_layout.addStretch()
@@ -796,6 +1037,18 @@ class EritrosidAnalyzer(QMainWindow):
             self.std_speed_card.update_value("-")
             self.min_speed_card.update_value("-")
             self.max_speed_card.update_value("-")
+            self.avg_speed_positive_card.update_value("-")
+            self.median_speed_positive_card.update_value("-")
+            self.std_speed_positive_card.update_value("-")
+            self.min_speed_positive_card.update_value("-")
+            self.max_speed_positive_card.update_value("-")
+            self.avg_speed_negative_card.update_value("-")
+            self.median_speed_negative_card.update_value("-")
+            self.std_speed_negative_card.update_value("-")
+            self.min_speed_negative_card.update_value("-")
+            self.max_speed_negative_card.update_value("-")
+            self.min_speed_card.update_value("-")
+            self.max_speed_card.update_value("-")
             self.valid_label.setText("Valid: -")
             self.alias_label.setText("Aliasing: -")
             
@@ -803,8 +1056,10 @@ class EritrosidAnalyzer(QMainWindow):
             self.show_uzd_btn.setEnabled(False)
             self.show_histogram_btn.setEnabled(False)
             self.save_csv_btn.setEnabled(False)
+            self.save_and_visualize_vectors_btn.setEnabled(False)
             self.analyze_btn.setEnabled(False)
             self.live_btn.setEnabled(False)
+            self.calculate_vessel_angle_btn.setEnabled(False)
             
             self.progress_bar.setVisible(False)
             self.progress_bar.setValue(0)
@@ -834,6 +1089,7 @@ class EritrosidAnalyzer(QMainWindow):
                 self.display_frame(frame)
                 self.select_roi_btn.setEnabled(True)
                 self.reset_btn.setEnabled(True)
+                self.calculate_vessel_angle_btn.setEnabled(True)
                 
                 self.frame_slider.setMaximum(self.total_frames - 1)
                 self.frame_slider.setValue(0)
@@ -923,14 +1179,28 @@ class EritrosidAnalyzer(QMainWindow):
         self.std_speed_card.update_value("--")
         self.min_speed_card.update_value("--")
         self.max_speed_card.update_value("--")
+        self.avg_speed_positive_card.update_value("--")
+        self.median_speed_positive_card.update_value("--")
+        self.std_speed_positive_card.update_value("--")
+        self.min_speed_positive_card.update_value("--")
+        self.max_speed_positive_card.update_value("--")
+        self.avg_speed_negative_card.update_value("--")
+        self.median_speed_negative_card.update_value("--")
+        self.std_speed_negative_card.update_value("--")
+        self.min_speed_negative_card.update_value("--")
+        self.max_speed_negative_card.update_value("--")
+        self.min_speed_card.update_value("--")
+        self.max_speed_card.update_value("--")
         self.valid_label.setText("Valid: --")
         self.alias_label.setText("Aliasing: --")
         
         self.analyze_btn.setEnabled(False)
         self.live_btn.setEnabled(False)
-        self.std_btn.setEnabled(False)
-        self.hist_btn.setEnabled(False)
-        self.csv_btn.setEnabled(False)
+        self.show_uzd_btn.setEnabled(False)
+        self.calculate_vessel_angle_btn.setEnabled(False)
+        self.show_histogram_btn.setEnabled(False)
+        self.save_csv_btn.setEnabled(False)
+        self.save_vectors_csv_btn.setEnabled(False)
         
         self.current_frame_index = 0
         if self.cap is not None:
@@ -1264,6 +1534,7 @@ class EritrosidAnalyzer(QMainWindow):
         self.analyze_btn.setEnabled(False)
         self.select_roi_btn.setEnabled(False)
         self.load_btn.setEnabled(False)
+        self.calculate_vessel_angle_btn.setEnabled(False)
         self.progress_bar.setVisible(True)
         self.progress_bar.setValue(0)
         
@@ -1298,6 +1569,21 @@ class EritrosidAnalyzer(QMainWindow):
         self.min_speed_card.update_value(f"{results.get('min', 0):.1f}")
         self.max_speed_card.update_value(f"{results.get('max', 0):.1f}")
         
+        positive_stats = results.get('positive_stats', {})
+        negative_stats = results.get('negative_stats', {})
+        
+        self.avg_speed_positive_card.update_value(f"{positive_stats.get('mean', 0):.1f}")
+        self.median_speed_positive_card.update_value(f"{positive_stats.get('median', 0):.1f}")
+        self.std_speed_positive_card.update_value(f"{positive_stats.get('std', 0):.1f}")
+        self.min_speed_positive_card.update_value(f"{positive_stats.get('min', 0):.1f}")
+        self.max_speed_positive_card.update_value(f"{positive_stats.get('max', 0):.1f}")
+        
+        self.avg_speed_negative_card.update_value(f"{negative_stats.get('mean', 0):.1f}")
+        self.median_speed_negative_card.update_value(f"{negative_stats.get('median', 0):.1f}")
+        self.std_speed_negative_card.update_value(f"{negative_stats.get('std', 0):.1f}")
+        self.min_speed_negative_card.update_value(f"{negative_stats.get('min', 0):.1f}")
+        self.max_speed_negative_card.update_value(f"{negative_stats.get('max', 0):.1f}")
+        
         self.valid_label.setText(f"Valid: {results.get('n_valid', 0)}")
         self.alias_label.setText(f"Aliasing: {results.get('n_alias', 0)}")
         
@@ -1307,20 +1593,25 @@ class EritrosidAnalyzer(QMainWindow):
         pos_count = analysis_info.get('positive_count', 0)
         neg_count = analysis_info.get('negative_count', 0)
         
+        n_valid_positive = results.get('n_valid_positive', 0)
+        n_valid_negative = results.get('n_valid_negative', 0)
+        
         if dominant_dir > 0:
-            dir_text = f"Yon: + ({pos_count}/{pos_count+neg_count}) %{dir_ratio:.0f}"
+            dir_text = f"Yon: + ({pos_count}/{pos_count+neg_count}) %{dir_ratio:.0f} | Valid: +{n_valid_positive} / -{n_valid_negative}"
         elif dominant_dir < 0:
-            dir_text = f"Yon: - ({neg_count}/{pos_count+neg_count}) %{dir_ratio:.0f}"
+            dir_text = f"Yon: - ({neg_count}/{pos_count+neg_count}) %{dir_ratio:.0f} | Valid: +{n_valid_positive} / -{n_valid_negative}"
         else:
-            dir_text = "Yon: -"
+            dir_text = f"Yon: - | Valid: +{n_valid_positive} / -{n_valid_negative}"
         self.direction_label.setText(dir_text)
         
         self.show_uzd_btn.setEnabled(True)
         self.show_histogram_btn.setEnabled(True)
         self.save_csv_btn.setEnabled(True)
+        self.save_and_visualize_vectors_btn.setEnabled(True)
         
         self.analyze_btn.setEnabled(True)
         self.select_roi_btn.setEnabled(True)
+        self.calculate_vessel_angle_btn.setEnabled(True)
         self.load_btn.setEnabled(True)
         
         if results.get('insufficient_data', False):
@@ -1329,9 +1620,12 @@ class EritrosidAnalyzer(QMainWindow):
             )
         else:
             dir_symbol = "+" if analysis_info.get('dominant_direction', 0) > 0 else "-"
+            pos_mean = positive_stats.get('mean', 0)
+            neg_mean = negative_stats.get('mean', 0)
             self.status_label.setText(
                 f"Analiz tamamlandi - {results.get('n_valid', 0)} gecerli olcum ({dir_symbol} yon) | "
-                f"Ortalama: {results.get('mean', 0):.1f} um/s"
+                f"Ortalama: {results.get('mean', 0):.1f} um/s | "
+                f"Pozitif: {pos_mean:.1f} um/s | Negatif: {neg_mean:.1f} um/s"
             )
     
     def toggle_live_preview(self):
@@ -1394,6 +1688,7 @@ class EritrosidAnalyzer(QMainWindow):
             
             self.analyze_btn.setEnabled(True)
             self.select_roi_btn.setEnabled(True)
+            self.calculate_vessel_angle_btn.setEnabled(True)
             self.load_btn.setEnabled(True)
             self.status_label.setText("Live preview stopped")
     
@@ -1545,6 +1840,7 @@ class EritrosidAnalyzer(QMainWindow):
         self.progress_bar.setVisible(False)
         self.analyze_btn.setEnabled(True)
         self.select_roi_btn.setEnabled(True)
+        self.calculate_vessel_angle_btn.setEnabled(True)
         self.load_btn.setEnabled(True)
         
         self.status_label.setText(f"Error: {error_msg}")
@@ -1593,9 +1889,234 @@ class EritrosidAnalyzer(QMainWindow):
             else:
                 QMessageBox.warning(self, "Error", "CSV could not be saved")
     
+    def save_and_visualize_vectors(self):
+        if self.analysis_results:
+            video_name = os.path.basename(self.video_path) if self.video_path else ""
+            csv_path = self.results_manager.save_vectors_to_csv(
+                self.analysis_results,
+                video_name=video_name
+            )
+            
+            if csv_path:
+                total_vectors = self.analysis_results.get('total_vectors', 0)
+                self.status_label.setText(f"Vectors CSV saved: {csv_path} ({total_vectors} vectors)")
+                
+                vectors = self.results_manager.load_vectors_from_csv(csv_path)
+                if vectors and len(vectors) > 0:
+                    self._visualize_vectors(vectors, csv_path)
+            else:
+                QMessageBox.warning(self, "Error", "Vektor CSV kaydedilemedi")
+        else:
+            csv_path, _ = QFileDialog.getOpenFileName(
+                self, "Vektor CSV Dosyasi Sec", "", "CSV Files (*.csv)"
+            )
+            
+            if csv_path:
+                vectors = self.results_manager.load_vectors_from_csv(csv_path)
+                if vectors and len(vectors) > 0:
+                    self._visualize_vectors(vectors, csv_path)
+                else:
+                    QMessageBox.warning(self, "Hata", "CSV dosyasindan vektor okunamadi")
+    
+    def _visualize_vectors(self, vectors, csv_path=""):
+        
+        speeds = []
+        positive_count = 0
+        negative_count = 0
+        
+        for vec in vectors:
+            speed = vec['speed']
+            direction = vec['direction']
+            speeds.append(speed)
+            
+            if direction == '+':
+                positive_count += 1
+            else:
+                negative_count += 1
+        
+        max_speed = max(speeds) if speeds else 1000
+        min_speed = min(speeds) if speeds else 0
+        
+        canvas_size = 800
+        center_x = canvas_size // 2
+        center_y = canvas_size // 2
+        max_radius = canvas_size // 2 - 50
+        
+        vis = np.ones((canvas_size, canvas_size, 3), dtype=np.uint8) * 255
+        
+        cv2.circle(vis, (center_x, center_y), 5, (0, 0, 0), -1)
+        cv2.circle(vis, (center_x, center_y), max_radius, (200, 200, 200), 1)
+        
+        for i, vec in enumerate(vectors):
+            speed = vec['speed']
+            direction = vec['direction']
+            slope = vec.get('slope', 0)
+            delta_time = vec.get('delta_time', 0)
+            delta_space = vec.get('delta_space', 0)
+            
+            if direction == '+':
+                color = (0, 255, 0)
+            else:
+                color = (0, 0, 255)
+            
+            if slope > 0:
+                if direction == '-':
+                    angle_rad = np.arctan(-slope)
+                else:
+                    angle_rad = np.arctan(slope)
+            elif delta_time > 0:
+                if direction == '-':
+                    angle_rad = np.arctan2(-abs(delta_space), delta_time)
+                else:
+                    angle_rad = np.arctan2(abs(delta_space), delta_time)
+            else:
+                if direction == '+':
+                    angle_rad = np.pi / 2
+                else:
+                    angle_rad = -np.pi / 2
+            
+            normalized_speed = (speed - min_speed) / (max_speed - min_speed) if max_speed > min_speed else 0.5
+            radius = 40 + normalized_speed * (max_radius - 40)
+            
+            angle_rad_screen = angle_rad
+            
+            end_x = int(center_x + radius * np.cos(angle_rad_screen))
+            end_y = int(center_y - radius * np.sin(angle_rad_screen))
+            
+            cv2.arrowedLine(vis, (center_x, center_y), (end_x, end_y), 
+                          color, 2, tipLength=0.2, line_type=cv2.LINE_AA)
+            
+            if i % 5 == 0 or speed > np.percentile(speeds, 80) if speeds else False:
+                label_x = int(center_x + (radius + 30) * np.cos(angle_rad_screen))
+                label_y = int(center_y - (radius + 30) * np.sin(angle_rad_screen))
+                
+                cv2.putText(vis, f"{speed:.0f}", (label_x, label_y), 
+                           cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1)
+        
+        info_text = f"Toplam: {len(vectors)} | +: {positive_count} | -: {negative_count}"
+        if speeds:
+            mean_speed = np.mean(speeds)
+            info_text += f" | Ort: {mean_speed:.1f} um/s"
+        
+        cv2.putText(vis, info_text, (10, 30), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 2)
+        cv2.putText(vis, info_text, (10, 30), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 1)
+        
+        legend_y = canvas_size - 80
+        cv2.putText(vis, "Yesil: Pozitif Yon (+) - Yukari", (10, legend_y), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+        cv2.putText(vis, "Kirmizi: Negatif Yon (-) - Asagi", (10, legend_y + 25), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+        
+        cv2.putText(vis, "Merkezden uzaklik = Hiz buyuklugu", (10, legend_y + 50), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.5, (100, 100, 100), 1)
+        
+        dialog = PolarVectorViewerDialog("Vektor Gorsellestirme - Polar Koordinat", vis, self)
+        dialog.exec()
+        
+        self.status_label.setText(f"CSV'den {len(vectors)} vektor gorsellestirildi (merkezden)")
+    
     def show_about(self):
         dialog = AboutDialog(self)
         dialog.exec()
+    
+    def calculate_vessel_angle(self):
+        if self.current_frame is None:
+            QMessageBox.warning(self, "Hata", "Lutfen once bir video yukleyin")
+            return
+        
+        self.status_label.setText("2 nokta secin: Baslangic ve son noktasi (ESC ile iptal)")
+        
+        points = []
+        display_frame = self.current_frame.copy()
+        
+        def mouse_callback(event, x, y, flags, param):
+            nonlocal points, display_frame
+            
+            if event == cv2.EVENT_LBUTTONDOWN:
+                if len(points) < 2:
+                    points.append((x, y))
+                    cv2.circle(display_frame, (x, y), 5, (0, 255, 0), -1)
+                    
+                    if len(points) == 1:
+                        cv2.putText(display_frame, "Baslangic", (x + 10, y - 10),
+                                   cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+                    elif len(points) == 2:
+                        cv2.putText(display_frame, "Son", (x + 10, y - 10),
+                                   cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+                        cv2.line(display_frame, points[0], points[1], (0, 255, 0), 2)
+                    
+                    cv2.imshow("Nokta Secimi - 2 nokta secin (ESC ile iptal)", display_frame)
+        
+        cv2.namedWindow("Nokta Secimi - 2 nokta secin (ESC ile iptal)", cv2.WINDOW_NORMAL)
+        cv2.setMouseCallback("Nokta Secimi - 2 nokta secin (ESC ile iptal)", mouse_callback)
+        cv2.imshow("Nokta Secimi - 2 nokta secin (ESC ile iptal)", display_frame)
+        
+        while True:
+            key = cv2.waitKey(1) & 0xFF
+            if key == 27:
+                cv2.destroyWindow("Nokta Secimi - 2 nokta secin (ESC ile iptal)")
+                self.status_label.setText("Nokta secimi iptal edildi")
+                return
+            if len(points) == 2:
+                break
+        
+        cv2.destroyWindow("Nokta Secimi - 2 nokta secin (ESC ile iptal)")
+        
+        if len(points) != 2:
+            QMessageBox.warning(self, "Hata", "2 nokta secilmedi")
+            return
+        
+        point1, point2 = points
+        x1, y1 = point1
+        x2, y2 = point2
+        
+        delta_x = x2 - x1
+        delta_y = y2 - y1
+        
+        angle_rad = np.arctan2(abs(delta_y), abs(delta_x))
+        angle_from_horizontal = np.degrees(angle_rad)
+        
+        length_px = np.sqrt(delta_x**2 + delta_y**2)
+        
+        if delta_y < 0:
+            direction = "Pozitif (+)"
+            direction_desc = "Yukari yonlu"
+        elif delta_y > 0:
+            direction = "Negatif (-)"
+            direction_desc = "Asagi yonlu"
+        else:
+            direction = "Yatay"
+            direction_desc = "Yatay"
+        
+        result_text = f"""
+DAMAR ACISI HESAPLAMA SONUCU
+
+Baslangic Noktasi: ({x1}, {y1})
+Son Noktasi: ({x2}, {y2})
+
+Delta X: {delta_x} px
+Delta Y: {delta_y} px
+Uzunluk: {length_px:.2f} px
+
+YATAY ILE YAPILAN ACI: {angle_from_horizontal:.2f} derece
+
+YON: {direction} ({direction_desc})
+
+Not:
+- 0 derece = Tam yatay (X eksenine paralel)
+- 45 derece = 45 derece egimli
+- 90 derece = Tam dikey
+        """
+        
+        msg = QMessageBox(self)
+        msg.setWindowTitle("Damar Derecesi")
+        msg.setText(result_text.strip())
+        msg.setIcon(QMessageBox.Information)
+        msg.exec()
+        
+        self.status_label.setText(f"Damar acisi: {angle_from_horizontal:.2f} derece (yataya gore) | {direction}")
 
 
 def main():

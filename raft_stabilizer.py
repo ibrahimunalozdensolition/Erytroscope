@@ -149,8 +149,15 @@ class RAFTStabilizer:
         
         return tensor
     
-    def compute_flow(self, prev_frame, curr_frame):
+    def compute_flow(self, prev_frame, curr_frame, max_size=512):
         orig_h, orig_w = prev_frame.shape[:2]
+        
+        scale = 1.0
+        if max(orig_h, orig_w) > max_size:
+            scale = max_size / max(orig_h, orig_w)
+            new_h, new_w = int(orig_h * scale), int(orig_w * scale)
+            prev_frame = cv2.resize(prev_frame, (new_w, new_h), interpolation=cv2.INTER_AREA)
+            curr_frame = cv2.resize(curr_frame, (new_w, new_h), interpolation=cv2.INTER_AREA)
         
         prev_padded, padding = self._pad_to_multiple_of_8(prev_frame)
         curr_padded, _ = self._pad_to_multiple_of_8(curr_frame)
@@ -164,7 +171,11 @@ class RAFTStabilizer:
         
         flow_np = flow.squeeze(0).permute(1, 2, 0).cpu().numpy()
         
-        flow_np = flow_np[:orig_h, :orig_w, :]
+        flow_np = flow_np[:prev_frame.shape[0], :prev_frame.shape[1], :]
+        
+        if scale != 1.0:
+            flow_np = flow_np / scale
+            flow_np = cv2.resize(flow_np, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
         
         return flow_np
     

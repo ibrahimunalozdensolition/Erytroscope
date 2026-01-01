@@ -15,7 +15,7 @@ class SpaceTimeDiagramAnalyzer:
         self.centerline_points = None
         self.analysis_info = {}
         
-    def create_space_time_diagram(self, frames, centerline_points, track_vessel=True, roi_offsets=None):
+    def create_space_time_diagram(self, frames, centerline_points, track_vessel=True, roi_offsets=None, track_interval=5):
         if len(frames) == 0 or len(centerline_points) == 0:
             return None
         
@@ -29,6 +29,7 @@ class SpaceTimeDiagramAnalyzer:
         prev_frame = None
         cumulative_displacement = (0, 0)
         original_intensity_profile = None
+        last_tracked_frame = 0
         
         for t, frame in enumerate(frames):
             if len(frame.shape) == 3:
@@ -41,10 +42,9 @@ class SpaceTimeDiagramAnalyzer:
                     gray, original_centerline
                 )
             
-            # ROI offset'ini al
             roi_offset = roi_offsets[t] if roi_offsets and t < len(roi_offsets) else (0, 0)
             
-            if track_vessel and prev_frame is not None and t > 0:
+            if track_vessel and prev_frame is not None and t > 0 and (t - last_tracked_frame >= track_interval or t == 1):
                 current_centerline, was_redetected, displacement, cumulative_displacement = self.vessel_processor.track_centerline(
                     prev_frame, gray, current_centerline,
                     frame_count=t,
@@ -57,6 +57,8 @@ class SpaceTimeDiagramAnalyzer:
                 
                 if was_redetected:
                     cumulative_displacement = (0, 0)
+                
+                last_tracked_frame = t
             
             profile = self.vessel_processor.get_intensity_profile_along_centerline(
                 gray, current_centerline
@@ -129,6 +131,12 @@ class SpaceTimeDiagramAnalyzer:
         
         compensated_std = self.remove_global_motion_from_std(std_image)
         
+        if compensated_std.shape[1] > 1000:
+            scale_factor = 1000.0 / compensated_std.shape[1]
+            new_width = int(compensated_std.shape[1] * scale_factor)
+            new_height = int(compensated_std.shape[0] * scale_factor)
+            compensated_std = cv2.resize(compensated_std, (new_width, new_height), interpolation=cv2.INTER_AREA)
+        
         blurred = cv2.GaussianBlur(compensated_std, (3, 3), 0)
         
         median_val = np.median(blurred)
@@ -137,19 +145,27 @@ class SpaceTimeDiagramAnalyzer:
         
         edges = cv2.Canny(blurred, canny_low, canny_high)
         
+        adaptive_threshold = max(hough_threshold, int(edges.shape[0] * 0.05))
+        
         lines = cv2.HoughLinesP(
             edges,
             rho=1,
             theta=np.pi/180,
-            threshold=hough_threshold,
-            minLineLength=min_line_length,
+            threshold=adaptive_threshold,
+            minLineLength=max(min_line_length, int(compensated_std.shape[0] * 0.02)),
             maxLineGap=max_line_gap
         )
         
         if lines is None:
             return []
         
-        return lines.reshape(-1, 4)
+        lines = lines.reshape(-1, 4)
+        
+        if compensated_std.shape[1] != std_image.shape[1]:
+            scale_back = std_image.shape[1] / compensated_std.shape[1]
+            lines = (lines * scale_back).astype(np.int32)
+        
+        return lines
     
     def calculate_speed_from_line(self, x1, y1, x2, y2, return_direction=False):
         delta_time_frames = x2 - x1
@@ -176,7 +192,10 @@ class SpaceTimeDiagramAnalyzer:
         valid_lines = []
         alias_lines = []
         directions = []
+        vector_data = []
         
+        positive_speeds = []
+        negative_speeds = []
         positive_count = 0
         negative_count = 0
         
@@ -201,30 +220,52 @@ class SpaceTimeDiagramAnalyzer:
                 valid_lines.append(line)
                 directions.append(direction)
                 
+                angle_degrees = np.degrees(np.arctan2(delta_y, delta_x))
+                
+                vector_data.append({
+                    'x1': int(x1),
+                    'y1': int(y1),
+                    'x2': int(x2),
+                    'y2': int(y2),
+                    'speed': float(speed),
+                    'direction': int(direction),
+                    'slope': float(slope),
+                    'angle_degrees': float(angle_degrees),
+                    'length_pixels': float(np.sqrt(delta_x**2 + delta_y**2)),
+                    'delta_time_frames': int(delta_x),
+                    'delta_space_pixels': int(delta_y)
+                })
+                
                 if direction > 0:
                     positive_count += 1
+                    positive_speeds.append(speed)
                 else:
                     negative_count += 1
+                    negative_speeds.append(speed)
         
         if len(speeds) == 0:
-            return speeds, valid_lines, alias_lines
+            return speeds, valid_lines, alias_lines, [], [], []
         
         dominant_direction = 1 if positive_count >= negative_count else -1
         
         filtered_speeds = []
         filtered_lines = []
+        filtered_vector_data = []
+        all_vector_data = []
         
-        for i, (speed, line, direction) in enumerate(zip(speeds, valid_lines, directions)):
+        for i, (speed, line, direction, vec_data) in enumerate(zip(speeds, valid_lines, directions, vector_data)):
+            all_vector_data.append(vec_data)
             if direction == dominant_direction:
                 filtered_speeds.append(speed)
                 filtered_lines.append(line)
+                filtered_vector_data.append(vec_data)
         
         self.analysis_info['dominant_direction'] = dominant_direction
         self.analysis_info['positive_count'] = positive_count
         self.analysis_info['negative_count'] = negative_count
         self.analysis_info['direction_ratio'] = max(positive_count, negative_count) / (positive_count + negative_count) if (positive_count + negative_count) > 0 else 0
         
-        return filtered_speeds, filtered_lines, alias_lines
+        return filtered_speeds, valid_lines, alias_lines, all_vector_data, positive_speeds, negative_speeds
     
     def check_aliasing(self, speed, roi_height):
         max_displacement_per_frame = roi_height / 2
@@ -234,7 +275,8 @@ class SpaceTimeDiagramAnalyzer:
             return True, max_speed
         return False, max_speed
     
-    def analyze_video(self, video_path, roi, progress_callback=None, centerline_points=None):
+    def analyze_video(self, video_path, roi, progress_callback=None, centerline_points=None, 
+                     raft_interval=3, frame_skip=1):
         x, y, w, h = roi
         original_roi = roi
         current_roi = list(roi)
@@ -242,6 +284,8 @@ class SpaceTimeDiagramAnalyzer:
         cap = cv2.VideoCapture(video_path)
         if not cap.isOpened():
             return None
+        
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         
         frames = []
         roi_offsets = []
@@ -251,6 +295,7 @@ class SpaceTimeDiagramAnalyzer:
         prev_frame = None
         prev_full_frame = None
         prev_pts = None
+        last_raft_frame = None
         
         if progress_callback:
             progress_callback(0, 100, "RAFT stabilizer baslatiliyor...")
@@ -263,6 +308,11 @@ class SpaceTimeDiagramAnalyzer:
             ret, frame = cap.read()
             if not ret:
                 break
+            
+            frame_idx += 1
+            
+            if (frame_idx - 1) % frame_skip != 0:
+                continue
             
             if prev_frame is not None:
                 stabilized, prev_pts = self.preprocessor.stabilize_frame(
@@ -278,7 +328,8 @@ class SpaceTimeDiagramAnalyzer:
             else:
                 curr_gray = stabilized
             
-            if prev_full_frame is not None:
+            processed_frame_idx = (frame_idx - 1) // frame_skip
+            if prev_full_frame is not None and (processed_frame_idx % raft_interval == 0 or last_raft_frame is None):
                 if len(prev_full_frame.shape) == 3:
                     prev_gray = cv2.cvtColor(prev_full_frame, cv2.COLOR_BGR2GRAY)
                 else:
@@ -288,6 +339,7 @@ class SpaceTimeDiagramAnalyzer:
                     prev_gray, curr_gray, tuple(current_roi)
                 )
                 current_roi = list(new_roi)
+                last_raft_frame = processed_frame_idx
             
             prev_full_frame = stabilized.copy()
             
@@ -300,7 +352,6 @@ class SpaceTimeDiagramAnalyzer:
             
             frames.append(roi_frame)
             
-            frame_idx += 1
             if progress_callback and frame_idx % 10 == 0:
                 pct = int((frame_idx / total_frames) * 30)
                 progress_callback(pct, 100, f"RAFT ile kareler okunuyor... {frame_idx}/{total_frames}")
@@ -328,11 +379,12 @@ class SpaceTimeDiagramAnalyzer:
             progress_callback(50, 100, "Kareler isleniyor...")
         
         processed_frames = []
+        batch_size = max(1, len(frames) // 50)
         for i, frame in enumerate(frames):
             processed = self.preprocessor.preprocess_frame(frame)
             processed_frames.append(processed)
             
-            if progress_callback and i % 20 == 0:
+            if progress_callback and i % batch_size == 0:
                 pct = 50 + int((i / len(frames)) * 20)
                 progress_callback(pct, 100, f"Kareler isleniyor... {i+1}/{len(frames)}")
         
@@ -351,7 +403,8 @@ class SpaceTimeDiagramAnalyzer:
             progress_callback(85, 100, "STD olusturuluyor...")
         
         std_image = self.create_space_time_diagram(processed_frames, centerline_points, 
-                                                    track_vessel=True, roi_offsets=roi_offsets)
+                                                    track_vessel=True, roi_offsets=roi_offsets,
+                                                    track_interval=5)
         
         if std_image is None:
             return None
@@ -361,11 +414,19 @@ class SpaceTimeDiagramAnalyzer:
         
         lines = self.detect_lines_hough(std_image)
         
-        speeds, valid_lines, alias_lines = self.analyze_all_lines(lines)
+        speeds, valid_lines, alias_lines, vector_data, positive_speeds, negative_speeds = self.analyze_all_lines(lines)
         
         n_valid = 0
         n_alias = 0
         valid_speeds = []
+        
+        n_valid_positive = 0
+        n_alias_positive = 0
+        valid_positive_speeds = []
+        
+        n_valid_negative = 0
+        n_alias_negative = 0
+        valid_negative_speeds = []
         
         for speed in speeds:
             is_alias, nyquist_limit = self.check_aliasing(speed, h)
@@ -374,6 +435,22 @@ class SpaceTimeDiagramAnalyzer:
             else:
                 n_valid += 1
                 valid_speeds.append(speed)
+        
+        for speed in positive_speeds:
+            is_alias, nyquist_limit = self.check_aliasing(speed, h)
+            if is_alias:
+                n_alias_positive += 1
+            else:
+                n_valid_positive += 1
+                valid_positive_speeds.append(speed)
+        
+        for speed in negative_speeds:
+            is_alias, nyquist_limit = self.check_aliasing(speed, h)
+            if is_alias:
+                n_alias_negative += 1
+            else:
+                n_valid_negative += 1
+                valid_negative_speeds.append(speed)
         
         if n_valid < 8:
             results = {
@@ -393,13 +470,23 @@ class SpaceTimeDiagramAnalyzer:
                 'all_speeds': [],
                 'std_image': std_image,
                 'valid_lines': valid_lines,
+                'vector_data': [],
+                'total_vectors': 0,
                 'centerline': centerline_points,
                 'analysis_info': self.analysis_info,
-                'insufficient_data': True
+                'insufficient_data': True,
+                'positive_stats': self._compute_statistics([]),
+                'negative_stats': self._compute_statistics([]),
+                'n_valid_positive': n_valid_positive,
+                'n_alias_positive': n_alias_positive,
+                'n_valid_negative': n_valid_negative,
+                'n_alias_negative': n_alias_negative
             }
             return results
         
         results = self._compute_statistics(valid_speeds)
+        positive_stats = self._compute_statistics(valid_positive_speeds)
+        negative_stats = self._compute_statistics(valid_negative_speeds)
         
         results['n_valid'] = n_valid
         results['n_alias'] = n_alias
@@ -407,9 +494,19 @@ class SpaceTimeDiagramAnalyzer:
         results['all_speeds'] = valid_speeds
         results['std_image'] = std_image
         results['valid_lines'] = valid_lines
+        results['vector_data'] = vector_data
+        results['total_vectors'] = len(vector_data)
         results['centerline'] = centerline_points
         results['analysis_info'] = self.analysis_info
         results['insufficient_data'] = False
+        results['positive_stats'] = positive_stats
+        results['negative_stats'] = negative_stats
+        results['n_valid_positive'] = n_valid_positive
+        results['n_alias_positive'] = n_alias_positive
+        results['n_valid_negative'] = n_valid_negative
+        results['n_alias_negative'] = n_alias_negative
+        results['all_positive_speeds'] = valid_positive_speeds
+        results['all_negative_speeds'] = valid_negative_speeds
         
         return results
     
